@@ -1,0 +1,16 @@
+route:
+  receiver: null-receiver
+  group_by: ['alertname']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 3h
+
+receivers:
+  - name: null-receiver
+    # TODO: Add real receivers, e.g., Slack, email, PagerDuty.
+    # Example for Slack (requires webhook URL):
+    # slack_configs:
+    #   - send_resolved: true
+    #     api_url: $SLACK_WEBHOOK_URL
+    #     channel: '#alerts'
+

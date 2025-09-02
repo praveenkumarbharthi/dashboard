@@ -1,0 +1,90 @@
+stages:
+  - build
+  - deploy
+
+variables:
+  DOCKER_DRIVER: overlay2
+
+build-images:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    - echo "Build step placeholder (add app images if needed)"
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+
+deploy-ec2:
+  stage: deploy
+  image: alpine:3.19
+  before_script:
+    - apk add --no-cache openssh-client rsync bash
+  script:
+    - |
+      set -euxo pipefail
+      # Expect these variables to be set in GitLab CI/CD settings:
+      # EC2_HOST, EC2_USER (e.g., ec2-user), EC2_SSH_KEY (private key), REPO_DIR on host
+      echo "$EC2_SSH_KEY" | tr -d '\r' > id_rsa
+      chmod 600 id_rsa
+      SSH_OPTS='-o StrictHostKeyChecking=no -i id_rsa'
+      # Sync repo files to EC2 host directory (default /opt/observability)
+      rsync -az -e "ssh $SSH_OPTS" ./ ${EC2_USER}@${EC2_HOST}:${REPO_DIR:-/opt/observability}/
+      # Start/Update stack using production compose
+      ssh $SSH_OPTS ${EC2_USER}@${EC2_HOST} "cd ${REPO_DIR:-/opt/observability} && (docker compose -f docker-compose.prod.yml pull || true) && docker compose -f docker-compose.prod.yml up -d"
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+
+stages:
+  - build
+  - test
+  - deploy
+
+variables:
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: ""
+
+# Build Docker images
+build_images:
+  stage: build
+  image: docker:20.10.16
+  services:
+    - docker:20.10.16-dind
+  script:
+    - echo "Building Docker images..."
+    - docker-compose build
+  only:
+    - main
+    - merge_requests
+
+# Run tests
+test:
+  stage: test
+  image: docker:20.10.16
+  services:
+    - docker:20.10.16-dind
+  script:
+    - echo "Running tests..."
+    - docker-compose -f docker-compose.yml -f docker-compose.test.yml up --abort-on-container-exit
+  only:
+    - main
+    - merge_requests
+
+# Deploy to AWS ECS
+deploy_to_ecs:
+  stage: deploy
+  image: 
+    name: hashicorp/terraform:latest
+    entrypoint: [""]
+  before_script:
+    - cd terraform
+    - terraform init
+  script:
+    - echo "Deploying to AWS ECS..."
+    - terraform validate
+    - terraform plan -out=tfplan
+    - terraform apply -auto-approve tfplan
+  only:
+    - main
+  environment:
+    name: production

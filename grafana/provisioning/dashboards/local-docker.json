@@ -1,0 +1,68 @@
+{
+  "uid": "local-docker",
+  "title": "Local Docker (cAdvisor)",
+  "tags": ["local", "docker", "cadvisor"],
+  "timezone": "browser",
+  "schemaVersion": 26,
+  "version": 1,
+  "editable": true,
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Containers Running",
+      "id": 1,
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "count(count by (container) (container_last_seen))", "refId": "A" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU Usage (rate)",
+      "id": 2,
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "sum(rate(container_cpu_usage_seconds_total[1m])) by (container)", "legendFormat": "{{container}}", "refId": "A" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory Usage",
+      "id": 3,
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "sum(container_memory_usage_bytes) by (container)", "legendFormat": "{{container}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "Network I/O (rate)",
+      "id": 4,
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "datasource": "Prometheus",
+      "targets": [
+        { "expr": "sum(rate(container_network_receive_bytes_total[1m])) by (name)", "legendFormat": "{{name}} rx", "refId": "A" },
+        { "expr": "sum(rate(container_network_transmit_bytes_total[1m])) by (name)", "legendFormat": "{{name}} tx", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "Bps" }, "overrides": [] }
+    },
+    {
+      "type": "logs",
+      "title": "Container Logs (Loki)",
+      "id": 5,
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "datasource": "Loki",
+      "targets": [
+        { "expr": "{job=\"varlogs\"}" }
+      ]
+    }
+  ]
+}
+
+
+

@@ -1,0 +1,21 @@
+groups:
+  - name: general.rules
+    rules:
+      - alert: InstanceDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Instance down
+          description: 'Target {{ $labels.instance }} of job {{ $labels.job }} has been down for more than 2 minutes.'
+
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: High 5xx rate
+          description: 'Service {{ $labels.job }} has 5xx responses.'
+

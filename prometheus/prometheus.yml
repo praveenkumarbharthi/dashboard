@@ -1,0 +1,48 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          - alertmanager:9093  # enabling local Alertmanager
+
+rule_files:
+  - "/etc/prometheus/alerts.yml"  # basic example alerts
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "cadvisor"
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # AWS ECS Service Discovery
+  - job_name: 'ecs-sd'
+    # NOTE: Choose ONE discovery method below based on how you label/structure ECS.
+    # Option A (current): EC2 discovery filtered by tags (works for ECS on EC2 when you tag instances)
+    ec2_sd_configs:
+      - region: us-east-1  # TODO: set to your AWS region (e.g., ap-south-1)
+        port: 9090         # TODO: set to the port your app exposes metrics on
+    # Option B: ECS native discovery (Prometheus >= 2.43). Uncomment and configure if you prefer task-level discovery.
+    # ecs_sd_configs:
+    #   - region: us-east-1            # TODO: set to your AWS region
+    #     cluster: your-ecs-cluster    # TODO: set your ECS cluster name or ARN
+    #     refresh_interval: 60s
+    relabel_configs:
+      # TODO: Adjust relabeling to match your tags/labels. If using ecs_sd_configs, relabel from ECS labels accordingly.
+      - source_labels: [__meta_ec2_tag_ECS_Cluster]
+        regex: (.+)
+        action: keep
+      - source_labels: [__meta_ec2_tag_Name]
+        target_label: instance
+      - source_labels: [__meta_ec2_tag_ECS_Cluster]
+        target_label: ecs_cluster
+
+  # AWS CloudWatch Exporter for ECS metrics
+  - job_name: 'cloudwatch-exporter'
+    static_configs:
+      - targets: ['cloudwatch-exporter:9106']  # TODO: point to your exporter host:port or add service in docker-compose

@@ -1,0 +1,48 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+    # TODO (ECS): If Loki is running outside Docker or in AWS (e.g., behind ALB), update the URL to your reachable Loki endpoint
+
+scrape_configs:
+  - job_name: system
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: varlogs
+          __path__: /var/log/*log
+
+  - job_name: containers
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: containerlogs
+          __path__: /var/lib/docker/containers/*/*log
+
+    # NOTE (ECS guidance):
+    # - For ECS on EC2: run Promtail on the EC2 instances and point __path__ to container log paths (e.g., /var/lib/docker/containers/*/*log) similar to below.
+    # - For ECS on Fargate: logs typically go to CloudWatch Logs. You cannot read container files directly.
+    #   Options:
+    #   a) Use Promtail's CloudWatch target (requires promtail >= 2.9) to pull from CloudWatch and push to Loki.
+    #   b) Use Fluent Bit/FireLens in-task to send logs directly to Loki or to CloudWatch + Loki.
+    #   Update this config accordingly for your chosen approach.
+
+    # Extract container metadata
+    pipeline_stages:
+      - json:
+          expressions:
+            stream: stream
+            attrs: attrs
+            tag: attrs.tag
+      - regex:
+          expression: '^(?P<container_name>([a-zA-Z0-9][a-zA-Z0-9_.-]*))-(?P<container_id>([a-z0-9]{64}))\.log$'
+      - labels:
+          container_name:
+          container_id:

@@ -1,0 +1,23 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: true
+    # TODO (ECS): If using a managed/remote Loki (e.g., in AWS), set url to that endpoint
+
+  - name: Jaeger
+    type: jaeger
+    access: proxy
+    url: http://jaeger:16686
+    editable: true
+    # TODO (ECS): If using AWS X-Ray/Tempo/Jaeger remote, update the URL or add a Tempo datasource

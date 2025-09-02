@@ -1,0 +1,119 @@
+- name: ECS Management Actions
+  description: Common ECS management operations
+  executionEnabled: true
+  loglevel: INFO
+  sequence:
+    keepgoing: false
+    strategy: node-first
+    commands:
+    - script: |
+        #!/usr/bin/env python3
+        import boto3
+        import sys
+        import os
+        
+        # Get parameters
+        action = os.environ.get('RD_OPTION_ACTION')
+        cluster = os.environ.get('RD_OPTION_CLUSTER')
+        service = os.environ.get('RD_OPTION_SERVICE')
+        task_id = os.environ.get('RD_OPTION_TASK_ID')
+        desired_count = os.environ.get('RD_OPTION_DESIRED_COUNT')
+        
+        # Initialize ECS client
+        # TODO: Configure AWS credentials for Rundeck execution node (env vars or instance profile)
+        # Optionally specify region_name if not provided via environment/AWS config
+        ecs = boto3.client('ecs')
+        
+        # Perform the requested action
+        if action == 'list-clusters':
+            response = ecs.list_clusters()
+            for cluster_arn in response['clusterArns']:
+                print(cluster_arn)
+        
+        elif action == 'list-services':
+            if not cluster:
+                print("Error: Cluster name is required")
+                sys.exit(1)
+            response = ecs.list_services(cluster=cluster)
+            for service_arn in response['serviceArns']:
+                print(service_arn)
+        
+        elif action == 'list-tasks':
+            if not cluster:
+                print("Error: Cluster name is required")
+                sys.exit(1)
+            response = ecs.list_tasks(cluster=cluster)
+            for task_arn in response['taskArns']:
+                print(task_arn)
+        
+        elif action == 'describe-service':
+            if not cluster or not service:
+                print("Error: Cluster and service names are required")
+                sys.exit(1)
+            response = ecs.describe_services(cluster=cluster, services=[service])
+            print(response)
+        
+        elif action == 'update-service':
+            if not cluster or not service or not desired_count:
+                print("Error: Cluster, service names, and desired count are required")
+                sys.exit(1)
+            response = ecs.update_service(
+                cluster=cluster,
+                service=service,
+                desiredCount=int(desired_count)
+            )
+            print(f"Service {service} updated to {desired_count} tasks")
+        
+        elif action == 'restart-service':
+            if not cluster or not service:
+                print("Error: Cluster and service names are required")
+                sys.exit(1)
+            # Force new deployment to restart the service
+            response = ecs.update_service(
+                cluster=cluster,
+                service=service,
+                forceNewDeployment=True
+            )
+            print(f"Service {service} restart initiated")
+        
+        elif action == 'stop-task':
+            if not cluster or not task_id:
+                print("Error: Cluster and task ID are required")
+                sys.exit(1)
+            response = ecs.stop_task(
+                cluster=cluster,
+                task=task_id,
+                reason='Stopped via Rundeck'
+            )
+            print(f"Task {task_id} stop initiated")
+        
+        else:
+            print(f"Error: Unknown action '{action}'")
+            sys.exit(1)
+      description: Execute ECS management action
+  options:
+    - name: action
+      required: true
+      description: ECS action to perform
+      value: list-clusters
+      values:
+        - list-clusters
+        - list-services
+        - list-tasks
+        - describe-service
+        - update-service
+        - restart-service
+        - stop-task
+    - name: cluster
+      required: false
+      description: ECS cluster name
+      # TODO: Provide default via Rundeck project config if you have a primary cluster
+    - name: service
+      required: false
+      description: ECS service name
+    - name: task_id
+      required: false
+      description: ECS task ID
+    - name: desired_count
+      required: false
+      description: Desired task count for scaling

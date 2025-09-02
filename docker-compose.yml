@@ -1,0 +1,138 @@
+version: '3.8'
+
+services:
+  # Sample Application
+  sample-app:
+    build: ./sample-app
+    ports:
+      - "5001:5000"
+    environment:
+      - JAEGER_HOST=jaeger
+      - JAEGER_PORT=4317
+    depends_on:
+      - jaeger
+    # TODO (ECS): In AWS, deploy this app as an ECS service and expose a metrics endpoint (/metrics) for Prometheus.
+
+  # Metrics Collection
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:latest
+    ports:
+      - "8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    depends_on:
+      - prometheus
+    # TODO (ECS): cAdvisor is for Docker hosts. In ECS/Fargate, use CloudWatch Container Insights or node-exporter on EC2 instances.
+
+  # Log Aggregation
+  loki:
+    image: grafana/loki:latest
+    ports:
+      - "3101:3100"
+    volumes:
+      - ./loki:/etc/loki
+      - loki-data:/loki
+    command: -config.file=/etc/loki/loki-config.yml
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3100/ready"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    # TODO (ECS): For production, run Loki in ECS/EKS or use Grafana Cloud Loki; update endpoints and S3/Dynamo config.
+
+  promtail:
+    image: grafana/promtail:latest
+    volumes:
+      - ./promtail:/etc/promtail
+      - /var/log:/var/log
+    command: -config.file=/etc/promtail/promtail-config.yml
+    depends_on:
+      - loki
+    restart: unless-stopped
+    # TODO (ECS): For Fargate, consider FireLens/Fluent Bit or Promtail CloudWatch target.
+
+  # Distributed Tracing
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    ports:
+      - "16687:16686" # UI
+      - "14269:14268" # Collector
+      - "6832:6831/udp" # Agent
+      - "4317:4317" # OTLP gRPC
+      - "4318:4318" # OTLP HTTP
+    # TODO (ECS): Consider AWS X-Ray or Tempo; if using Jaeger, deploy collector/query in ECS/EKS and update Grafana datasource.
+
+  # Visualization
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3002:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning
+      - ./grafana/grafana.ini:/etc/grafana/grafana.ini
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+      - loki
+      - jaeger
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    # TODO (ECS): If Grafana is hosted remotely, point datasources to remote Prometheus/Loki/Tempo.
+
+  # Management & Actions
+  # Temporarily commenting out Rundeck as it's taking too long to download
+  # rundeck:
+  #   image: rundeck/rundeck:3.4.10
+  #   ports:
+  #     - "4440:4440"
+  #   environment:
+  #     - RUNDECK_GRAILS_URL=http://localhost:4440
+  #   volumes:
+  #     - ./rundeck/etc:/etc/rundeck
+  #     - ./rundeck/plugins:/var/lib/rundeck/libext
+  #     - ./rundeck/projects:/var/rundeck/projects
+  #     - rundeck-data:/var/lib/rundeck
+  # TODO (ECS): Re-enable Rundeck and configure AWS credentials to run ECS actions in your account.
+
+  alertmanager:
+    image: prom/alertmanager:latest
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+volumes:
+  prometheus-data:
+  loki-data:
+  grafana-data:
