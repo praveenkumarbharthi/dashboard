@@ -14,17 +14,18 @@ ingester:
   chunk_idle_period: 5m
   chunk_retain_period: 30s
 
+# Local development configuration using filesystem storage
+# For production AWS deployment, use loki-config.production.yml which includes:
+# - S3 backend for object storage
+# - boltdb-shipper for index management
+# - Compactor for cleanup
+# - Retention policies
+# - Performance optimizations
 schema_config:
   configs:
     - from: 2020-05-15
-      # TODO (Production/ECS): For production use, switch to boltdb-shipper + S3 (or DynamoDB + S3) for HA and durability.
-      # Example:
-      # store: boltdb-shipper
-      # object_store: s3
-      # schema: v13
-      # index:
-      #   prefix: index_
-      #   period: 24h
+      # DEVELOPMENT: Using local filesystem (not suitable for production)
+      # PRODUCTION: Copy loki-config.production.yml to loki-config.yml on your server
       store: boltdb
       object_store: filesystem
       schema: v11
@@ -38,10 +39,6 @@ storage_config:
 
   filesystem:
     directory: /loki/chunks
-  # s3:
-  #   bucketnames: your-s3-bucket-name         # TODO: set your S3 bucket
-  #   region: your-aws-region                  # TODO: set your AWS region
-  #   s3forcepathstyle: true                   # Depending on your setup
 
 limits_config:
   enforce_metric_name: false
@@ -61,7 +58,7 @@ ruler:
     local:
       directory: /loki/rules
   rule_path: /loki/rules-temp
-  alertmanager_url: http://localhost:9093
+  alertmanager_url: http://alertmanager:9093
   ring:
     kvstore:
       store: inmemory

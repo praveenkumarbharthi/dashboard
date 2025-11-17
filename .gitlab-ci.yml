@@ -1,90 +1,324 @@
+# GitLab CI/CD Pipeline for Observability Platform
+# 
+# This pipeline includes:
+# - Security scanning (Terraform, Docker, Secrets, Dependencies)
+# - Automated testing (Unit tests, Integration tests)
+# - Infrastructure deployment (Terraform)
+# - Application deployment (Docker Compose to EC2)
+# - Post-deployment validation
+
 stages:
+  - validate
+  - security
+  - test
   - build
   - deploy
+  - verify
 
 variables:
   DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: ""
+  TERRAFORM_VERSION: "1.5.7"
+  PYTHON_VERSION: "3.9"
+  TF_ROOT: ${CI_PROJECT_DIR}/terraform
 
-build-images:
+# Cache for faster builds
+cache:
+  key: ${CI_COMMIT_REF_SLUG}
+  paths:
+    - .terraform/
+    - .pip-cache/
+
+################################################################################
+# Stage 1: Validation
+################################################################################
+
+yaml-lint:
+  stage: validate
+  image: python:${PYTHON_VERSION}
+  before_script:
+    - pip install yamllint
+  script:
+    - echo "Validating YAML syntax..."
+    - yamllint -d relaxed . || true
+  allow_failure: true
+  only:
+    - merge_requests
+    - main
+
+terraform-validate:
+  stage: validate
+  image: hashicorp/terraform:${TERRAFORM_VERSION}
+  before_script:
+    - cd ${TF_ROOT}
+    - terraform init -backend=false
+  script:
+    - terraform fmt -check -recursive || true
+    - terraform validate
+  only:
+    - merge_requests
+    - main
+
+################################################################################
+# Stage 2: Security Scanning
+################################################################################
+
+# Comprehensive security scan using our custom script
+security-scan:
+  stage: security
+  image: python:${PYTHON_VERSION}
+  before_script:
+    - apt-get update && apt-get install -y curl git
+    # Install required security tools
+    - pip install checkov safety yamllint
+    - |
+      # Install tfsec
+      curl -s https://raw.githubusercontent.com/aquasecurity/tfsec/master/scripts/install_linux.sh | bash
+      # Install trivy
+      wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | apt-key add -
+      echo "deb https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | tee -a /etc/apt/sources.list.d/trivy.list
+      apt-get update && apt-get install -y trivy
+  script:
+    - echo "Running comprehensive security scan..."
+    - chmod +x scripts/security-scan.sh
+    - ./scripts/security-scan.sh
+  artifacts:
+    reports:
+      sast: security-scan-results.json
+    when: always
+  allow_failure: false
+  only:
+    - merge_requests
+    - main
+
+# Secrets detection
+secrets-detection:
+  stage: security
+  image: python:${PYTHON_VERSION}
+  script:
+    - echo "Scanning for hardcoded secrets..."
+    # Check for AWS keys
+    - |
+      if grep -r "AKIA[0-9A-Z]{16}" . --exclude-dir={.git,node_modules,venv} 2>/dev/null; then
+        echo "❌ ERROR: Potential AWS Access Key found!"
+        exit 1
+      fi
+    # Check for private keys
+    - |
+      if grep -r "BEGIN.*PRIVATE KEY" . --exclude-dir={.git,node_modules,venv} 2>/dev/null; then
+        echo "❌ ERROR: Potential private key found!"
+        exit 1
+      fi
+    - echo "✓ No hardcoded secrets detected"
+  allow_failure: false
+  only:
+    - merge_requests
+    - main
+
+################################################################################
+# Stage 3: Testing
+################################################################################
+
+# Python unit tests for sample app
+python-unit-tests:
+  stage: test
+  image: python:${PYTHON_VERSION}
+  before_script:
+    - cd sample-app
+    - pip install -r requirements.txt
+    - pip install pytest pytest-cov
+  script:
+    - echo "Running Python unit tests..."
+    - python3 -m pytest test_app.py -v --cov=app --cov-report=term --cov-report=xml --cov-report=html
+  coverage: '/TOTAL.*\s+(\d+%)$/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: sample-app/coverage.xml
+    paths:
+      - sample-app/coverage.xml
+      - sample-app/htmlcov/
+    expire_in: 30 days
+  only:
+    - merge_requests
+    - main
+
+################################################################################
+# Stage 4: Build
+################################################################################
+
+build-docker-images:
   stage: build
   image: docker:24
   services:
     - docker:24-dind
   script:
-    - echo "Build step placeholder (add app images if needed)"
-  rules:
-    - if: '$CI_COMMIT_BRANCH'
+    - echo "Building Docker images..."
+    - docker compose build
+    - echo "Build completed successfully"
+  only:
+    - main
+    - merge_requests
 
-deploy-ec2:
+build-sample-app:
+  stage: build
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    - echo "Building sample application..."
+    - cd sample-app
+    - docker build -t sample-app:${CI_COMMIT_SHORT_SHA} .
+    - docker build -t sample-app:latest .
+  only:
+    - main
+    - tags
+
+################################################################################
+# Stage 5: Deploy
+################################################################################
+
+# Deploy infrastructure with Terraform
+deploy-infrastructure:
+  stage: deploy
+  image: hashicorp/terraform:${TERRAFORM_VERSION}
+  before_script:
+    - cd ${TF_ROOT}
+    - terraform init
+  script:
+    - echo "Deploying infrastructure to AWS..."
+    - terraform workspace select ${CI_ENVIRONMENT_NAME} || terraform workspace new ${CI_ENVIRONMENT_NAME}
+    - terraform plan -out=tfplan
+    - terraform apply -auto-approve tfplan
+    - echo "EC2_HOST=$(terraform output -raw ec2_public_ip)" > ../deploy.env
+  artifacts:
+    reports:
+      dotenv: deploy.env
+    paths:
+      - deploy.env
+  environment:
+    name: ${CI_ENVIRONMENT_NAME}
+  only:
+    - main
+  when: manual
+
+# Deploy application to EC2
+deploy-application:
   stage: deploy
   image: alpine:3.19
+  dependencies:
+    - deploy-infrastructure
   before_script:
     - apk add --no-cache openssh-client rsync bash
   script:
     - |
       set -euxo pipefail
-      # Expect these variables to be set in GitLab CI/CD settings:
-      # EC2_HOST, EC2_USER (e.g., ec2-user), EC2_SSH_KEY (private key), REPO_DIR on host
+      # Setup SSH
       echo "$EC2_SSH_KEY" | tr -d '\r' > id_rsa
       chmod 600 id_rsa
       SSH_OPTS='-o StrictHostKeyChecking=no -i id_rsa'
-      # Sync repo files to EC2 host directory (default /opt/observability)
-      rsync -az -e "ssh $SSH_OPTS" ./ ${EC2_USER}@${EC2_HOST}:${REPO_DIR:-/opt/observability}/
-      # Start/Update stack using production compose
-      ssh $SSH_OPTS ${EC2_USER}@${EC2_HOST} "cd ${REPO_DIR:-/opt/observability} && (docker compose -f docker-compose.prod.yml pull || true) && docker compose -f docker-compose.prod.yml up -d"
-  rules:
-    - if: '$CI_COMMIT_BRANCH'
-
-stages:
-  - build
-  - test
-  - deploy
-
-variables:
-  DOCKER_DRIVER: overlay2
-  DOCKER_TLS_CERTDIR: ""
-
-# Build Docker images
-build_images:
-  stage: build
-  image: docker:20.10.16
-  services:
-    - docker:20.10.16-dind
-  script:
-    - echo "Building Docker images..."
-    - docker-compose build
-  only:
-    - main
-    - merge_requests
-
-# Run tests
-test:
-  stage: test
-  image: docker:20.10.16
-  services:
-    - docker:20.10.16-dind
-  script:
-    - echo "Running tests..."
-    - docker-compose -f docker-compose.yml -f docker-compose.test.yml up --abort-on-container-exit
-  only:
-    - main
-    - merge_requests
-
-# Deploy to AWS ECS
-deploy_to_ecs:
-  stage: deploy
-  image: 
-    name: hashicorp/terraform:latest
-    entrypoint: [""]
-  before_script:
-    - cd terraform
-    - terraform init
-  script:
-    - echo "Deploying to AWS ECS..."
-    - terraform validate
-    - terraform plan -out=tfplan
-    - terraform apply -auto-approve tfplan
-  only:
-    - main
+      
+      # Sync repository files to EC2
+      echo "Syncing files to EC2 instance..."
+      rsync -az -e "ssh $SSH_OPTS" \
+        --exclude '.git' \
+        --exclude '.gitlab-ci.yml' \
+        --exclude 'terraform/' \
+        ./ ${EC2_USER}@${EC2_HOST}:${REPO_DIR:-/opt/observability}/
+      
+      # Deploy observability stack
+      echo "Starting observability stack..."
+      ssh $SSH_OPTS ${EC2_USER}@${EC2_HOST} "
+        cd ${REPO_DIR:-/opt/observability} && \
+        docker compose -f docker-compose.prod.yml pull && \
+        docker compose -f docker-compose.prod.yml up -d
+      "
+      
+      echo "✓ Deployment completed successfully"
   environment:
-    name: production
+    name: ${CI_ENVIRONMENT_NAME}
+  only:
+    - main
+  when: on_success
+
+################################################################################
+# Stage 6: Post-Deployment Verification
+################################################################################
+
+# Health checks after deployment
+health-check:
+  stage: verify
+  image: alpine:3.19
+  dependencies:
+    - deploy-application
+  before_script:
+    - apk add --no-cache bash curl jq openssh-client
+  script:
+    - echo "Running post-deployment health checks..."
+    - chmod +x scripts/post-deployment-health-check.sh
+    - |
+      # Copy SSH key for health check script
+      echo "$EC2_SSH_KEY" | tr -d '\r' > ~/.ssh/observability-key.pem
+      chmod 600 ~/.ssh/observability-key.pem
+    - ./scripts/post-deployment-health-check.sh ${EC2_HOST}
+  allow_failure: true
+  only:
+    - main
+  when: on_success
+
+# Integration tests (can run against deployed environment)
+integration-tests:
+  stage: verify
+  image: python:${PYTHON_VERSION}
+  dependencies:
+    - deploy-application
+  before_script:
+    - pip install pytest requests
+  script:
+    - echo "Running integration tests..."
+    - |
+      export GRAFANA_URL="http://${EC2_HOST}:3002"
+      export PROMETHEUS_URL="http://${EC2_HOST}:9090"
+      export LOKI_URL="http://${EC2_HOST}:3100"
+      export ALERTMANAGER_URL="http://${EC2_HOST}:9093"
+      export JAEGER_URL="http://${EC2_HOST}:16686"
+    - python3 -m pytest tests/test_dashboards.py -v --tb=short
+  allow_failure: true
+  only:
+    - main
+  when: on_success
+
+################################################################################
+# Scheduled Jobs
+################################################################################
+
+# Nightly security scan
+nightly-security-scan:
+  stage: security
+  image: python:${PYTHON_VERSION}
+  before_script:
+    - apt-get update && apt-get install -y curl git
+    - pip install checkov safety yamllint
+  script:
+    - chmod +x scripts/security-scan.sh
+    - ./scripts/security-scan.sh
+  only:
+    - schedules
+  allow_failure: true
+
+# Weekly infrastructure cost report
+weekly-cost-report:
+  stage: verify
+  image: amazon/aws-cli:latest
+  script:
+    - echo "Generating AWS cost report..."
+    - |
+      aws ce get-cost-and-usage \
+        --time-period Start=$(date -d '7 days ago' +%Y-%m-%d),End=$(date +%Y-%m-%d) \
+        --granularity DAILY \
+        --metrics UnblendedCost \
+        --group-by Type=SERVICE
+  only:
+    - schedules
+  allow_failure: true

@@ -1,0 +1,120 @@
+# Production Prometheus Configuration for AWS ECS
+# This configuration uses ECS service discovery to automatically discover and scrape metrics from ECS tasks
+
+global:
+  scrape_interval: 30s        # Increased from 15s to reduce costs
+  evaluation_interval: 30s     # How often to evaluate rules
+  external_labels:
+    environment: 'production'
+    cluster: 'production-ecs-cluster'  # TODO: Update with your cluster name
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+          - alertmanager:9093
+
+rule_files:
+  - "/etc/prometheus/alerts.yml"
+
+scrape_configs:
+  # Self-monitoring
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # AWS ECS Service Discovery (Recommended for ECS)
+  # Requires Prometheus 2.43+
+  - job_name: 'ecs-services'
+    ecs_sd_configs:
+      - region: us-east-1                    # TODO: Change to your AWS region
+        cluster: production-ecs-cluster       # TODO: Change to your ECS cluster name
+        refresh_interval: 60s                 # How often to refresh the list of tasks
+        port: 9090                            # TODO: Change to the port your services expose metrics on
+        
+    # Relabeling to extract useful metadata
+    relabel_configs:
+      # Keep only tasks with a specific label (optional)
+      # - source_labels: [__meta_ecs_task_definition_family]
+      #   regex: '(my-app|my-service).*'
+      #   action: keep
+      
+      # Set instance label to task ID
+      - source_labels: [__meta_ecs_task_id]
+        target_label: instance
+        
+      # Set service label
+      - source_labels: [__meta_ecs_service_name]
+        target_label: service_name
+        
+      # Set task definition family
+      - source_labels: [__meta_ecs_task_definition_family]
+        target_label: task_family
+        
+      # Set task definition version
+      - source_labels: [__meta_ecs_task_definition_revision]
+        target_label: task_revision
+        
+      # Set container name
+      - source_labels: [__meta_ecs_container_name]
+        target_label: container_name
+        
+      # Set availability zone
+      - source_labels: [__meta_ecs_task_availability_zone]
+        target_label: availability_zone
+
+  # Alternative: EC2 Service Discovery (for ECS on EC2 launch type)
+  # Uncomment if you prefer to use EC2 instance discovery with tags
+  # - job_name: 'ecs-ec2-instances'
+  #   ec2_sd_configs:
+  #     - region: us-east-1                    # TODO: Change to your AWS region
+  #       port: 9090                           # TODO: Change to metrics port
+  #       filters:
+  #         - name: tag:ECS_Cluster
+  #           values:
+  #             - production-ecs-cluster       # TODO: Tag your EC2 instances with this
+  #   
+  #   relabel_configs:
+  #     # Keep only instances in ECS cluster
+  #     - source_labels: [__meta_ec2_tag_ECS_Cluster]
+  #       regex: (.+)
+  #       action: keep
+  #       
+  #     # Use instance name as label
+  #     - source_labels: [__meta_ec2_tag_Name]
+  #       target_label: instance_name
+  #       
+  #     # Use private IP
+  #     - source_labels: [__meta_ec2_private_ip]
+  #       target_label: instance
+  #       
+  #     # Add cluster label
+  #     - source_labels: [__meta_ec2_tag_ECS_Cluster]
+  #       target_label: ecs_cluster
+
+  # CloudWatch Exporter (Optional - for AWS service metrics)
+  # Deploy: https://github.com/prometheus/cloudwatch_exporter
+  # - job_name: 'cloudwatch'
+  #   static_configs:
+  #     - targets: ['cloudwatch-exporter:9106']
+  #   
+  #   # You can scrape ECS metrics, ALB metrics, RDS metrics, etc.
+  #   # Configure the cloudwatch_exporter config file accordingly
+
+  # Application Load Balancer metrics via CloudWatch (if using ALB)
+  # Requires cloudwatch_exporter
+  # - job_name: 'aws-alb'
+  #   static_configs:
+  #     - targets: ['cloudwatch-exporter:9106']
+  #   metric_relabel_configs:
+  #     - source_labels: [__name__]
+  #       regex: 'aws_alb_.*'
+  #       action: keep
+
+# Storage configuration
+storage:
+  tsdb:
+    path: /prometheus
+    retention:
+      time: 15d                # Keep metrics for 15 days (adjust based on your needs)
+      size: 10GB              # Max storage size (adjust based on your disk space)

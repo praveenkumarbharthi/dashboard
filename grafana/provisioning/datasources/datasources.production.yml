@@ -1,0 +1,88 @@
+# Production Grafana Datasources Configuration
+# This file is used when deploying to AWS/production environments
+
+apiVersion: 1
+
+datasources:
+  # Prometheus - Metrics
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    # OPTION 1: If Prometheus is in the same docker-compose stack
+    url: http://prometheus:9090
+    
+    # OPTION 2: If Prometheus is deployed separately in AWS (e.g., on another EC2 instance or ECS)
+    # url: http://prometheus.internal.example.com:9090  # TODO: Update with your Prometheus URL
+    
+    # OPTION 3: If using Amazon Managed Prometheus (AMP)
+    # url: https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx/
+    # jsonData:
+    #   httpMethod: POST
+    #   sigV4Auth: true
+    #   sigV4AuthType: default
+    #   sigV4Region: us-east-1
+    
+    isDefault: true
+    editable: true
+    jsonData:
+      timeInterval: 30s
+      httpMethod: POST
+      
+  # Loki - Logs
+  - name: Loki
+    type: loki
+    access: proxy
+    # OPTION 1: If Loki is in the same docker-compose stack
+    url: http://loki:3100
+    
+    # OPTION 2: If Loki is deployed separately in AWS
+    # url: http://loki.internal.example.com:3100  # TODO: Update with your Loki URL
+    
+    # OPTION 3: If using Grafana Cloud Loki
+    # url: https://logs-prod-us-central1.grafana.net
+    # basicAuth: true
+    # basicAuthUser: YOUR_INSTANCE_ID
+    # secureJsonData:
+    #   basicAuthPassword: YOUR_API_KEY
+    
+    editable: true
+    jsonData:
+      maxLines: 1000
+      
+  # Jaeger - Distributed Tracing
+  - name: Jaeger
+    type: jaeger
+    access: proxy
+    # OPTION 1: If Jaeger is in the same docker-compose stack
+    url: http://jaeger:16686
+    
+    # OPTION 2: If Jaeger is deployed separately in AWS
+    # url: http://jaeger.internal.example.com:16686  # TODO: Update with your Jaeger URL
+    
+    # OPTION 3: If using Tempo instead of Jaeger
+    # type: tempo
+    # url: http://tempo:3200
+    
+    # OPTION 4: If using AWS X-Ray
+    # type: xray
+    # jsonData:
+    #   authType: default
+    #   defaultRegion: us-east-1
+    
+    editable: true
+    
+  # CloudWatch (Optional - for AWS-native metrics and logs)
+  # Uncomment if you want to query CloudWatch directly from Grafana
+  # - name: CloudWatch
+  #   type: cloudwatch
+  #   jsonData:
+  #     authType: default          # Uses IAM role from EC2/ECS task
+  #     defaultRegion: us-east-1   # TODO: Your AWS region
+  #   editable: true
+
+# Notes for production deployment:
+# 1. If datasources are external to the docker-compose stack, update URLs accordingly
+# 2. For AWS IAM authentication, ensure the EC2 instance or ECS task role has appropriate permissions
+# 3. For production, consider using internal DNS names or service discovery
+# 4. Enable TLS/HTTPS for external datasource connections
+# 5. Use AWS Secrets Manager or Parameter Store for sensitive credentials

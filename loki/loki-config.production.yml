@@ -1,0 +1,153 @@
+# Production Loki Configuration for AWS ECS
+# This configuration uses S3 for object storage (production-ready)
+
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: info
+
+# Distributor configuration
+distributor:
+  ring:
+    kvstore:
+      store: inmemory
+
+# Ingester configuration
+ingester:
+  lifecycler:
+    address: 127.0.0.1
+    ring:
+      kvstore:
+        store: inmemory
+      replication_factor: 1
+    final_sleep: 0s
+  
+  # Performance tuning
+  chunk_idle_period: 1h        # How long to wait before flushing an idle chunk
+  chunk_block_size: 262144     # 256KB
+  chunk_retain_period: 30s     # Keep chunks in memory for 30s after flush
+  max_chunk_age: 1h           # Force chunk flush after 1h
+  
+  # WAL (Write Ahead Log) for data durability
+  wal:
+    enabled: true
+    dir: /loki/wal
+
+# Schema configuration - using boltdb-shipper for production
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: boltdb-shipper
+      object_store: s3
+      schema: v13
+      index:
+        prefix: loki_index_
+        period: 24h
+
+# Storage configuration
+storage_config:
+  boltdb_shipper:
+    active_index_directory: /loki/index
+    cache_location: /loki/boltdb-cache
+    shared_store: s3
+    
+  aws:
+    # TODO: Update these values for your AWS environment
+    s3: s3://us-east-1/YOUR-LOKI-BUCKET-NAME        # Format: s3://region/bucket-name
+    region: us-east-1                                # TODO: Your AWS region
+    
+    # If running on EC2/ECS with IAM role (recommended):
+    # Access via IAM role - no credentials needed in config
+    # The EC2 instance or ECS task role should have S3 permissions
+    
+    # If using explicit credentials (NOT recommended - use IAM roles instead):
+    # access_key_id: YOUR_ACCESS_KEY
+    # secret_access_key: YOUR_SECRET_KEY
+    
+    # S3 configuration
+    s3forcepathstyle: false
+    insecure: false
+    sse_encryption: true                             # Enable server-side encryption
+    
+  # Filesystem cache for index queries
+  filesystem:
+    directory: /loki/chunks
+
+# Compactor - cleans up old index files
+compactor:
+  working_directory: /loki/compactor
+  shared_store: s3
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+
+# Limits configuration
+limits_config:
+  enforce_metric_name: false
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h          # 7 days
+  ingestion_rate_mb: 10                     # 10 MB/s per tenant
+  ingestion_burst_size_mb: 20               # 20 MB burst
+  max_entries_limit_per_query: 5000
+  max_streams_per_user: 10000
+  max_global_streams_per_user: 0
+  
+  # Retention - logs older than this will be deleted
+  retention_period: 744h                    # 31 days (adjust based on compliance needs)
+
+# Chunk store configuration
+chunk_store_config:
+  max_look_back_period: 744h                # Must match retention_period
+  chunk_cache_config:
+    enable_fifocache: true
+    fifocache:
+      max_size_bytes: 1GB
+      ttl: 1h
+
+# Query configuration
+query_range:
+  results_cache:
+    cache:
+      enable_fifocache: true
+      fifocache:
+        max_size_bytes: 500MB
+        ttl: 1h
+  cache_results: true
+  max_retries: 5
+  parallelise_shardable_queries: true
+
+# Ruler configuration for alerts
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /loki/rules
+  rule_path: /loki/rules-temp
+  alertmanager_url: http://alertmanager:9093    # Update if alertmanager is external
+  ring:
+    kvstore:
+      store: inmemory
+  enable_api: true
+  enable_alertmanager_v2: true
+
+# Frontend configuration (query optimization)
+frontend:
+  max_outstanding_per_tenant: 2048
+  compress_responses: true
+
+# Table Manager (deprecated in newer versions but kept for compatibility)
+table_manager:
+  retention_deletes_enabled: true
+  retention_period: 744h                    # Must match retention_period in limits_config
+
+# Memberlist configuration (for multi-instance setup)
+# Uncomment if running multiple Loki instances
+# memberlist:
+#   node_name: loki-1                       # Unique name for this instance
+#   bind_port: 7946
+#   join_members:
+#     - loki-1:7946
+#     - loki-2:7946

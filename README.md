@@ -5,6 +5,17 @@
 ### What is this project?
 This is a comprehensive observability and infrastructure management platform designed for AWS ECS environments. It combines infrastructure automation, monitoring, logging, distributed tracing, and operational management into a unified stack.
 
+### ⚡ Quick Start - New to this project?
+
+**For Production AWS Deployment**: Start here! 👇
+1. **Read**: [MIGRATION-SUMMARY.md](MIGRATION-SUMMARY.md) - Overview of production setup
+2. **Follow**: [MIGRATION-GUIDE.md](MIGRATION-GUIDE.md) - Detailed step-by-step instructions
+3. **Check**: [DEPLOYMENT-CHECKLIST.md](DEPLOYMENT-CHECKLIST.md) - Don't miss any steps
+4. **Run**: `bash scripts/validate-aws-setup.sh` - Validate your AWS environment
+5. **Deploy**: `bash scripts/deploy-to-aws.sh` - Automated deployment wizard
+
+**For Local Development**: Continue reading below for docker-compose setup.
+
 ### What problem does it solve?
 - **Infrastructure Automation**: Terraform templates for consistent ECS deployments
 - **Complete Observability**: Metrics (Prometheus), Logs (Loki), Traces (Jaeger)
