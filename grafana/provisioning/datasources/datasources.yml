@@ -1,6 +1,7 @@
 apiVersion: 1
 
 datasources:
+  # Prometheus - Metrics (Local Development)
   - name: Prometheus
     type: prometheus
     access: proxy
@@ -8,16 +9,29 @@ datasources:
     isDefault: true
     editable: true
 
+  # Loki - Logs (Local Development)
   - name: Loki
     type: loki
     access: proxy
     url: http://loki:3100
     editable: true
-    # TODO (ECS): If using a managed/remote Loki (e.g., in AWS), set url to that endpoint
 
+  # Jaeger - Distributed Tracing (Local Development)
   - name: Jaeger
     type: jaeger
     access: proxy
     url: http://jaeger:16686
     editable: true
-    # TODO (ECS): If using AWS X-Ray/Tempo/Jaeger remote, update the URL or add a Tempo datasource
+
+# NOTE: This file is for LOCAL DEVELOPMENT only (docker-compose)
+# For production AWS deployment, use datasources.production.yml which includes:
+# - Options for external Prometheus/Loki/Jaeger endpoints
+# - Amazon Managed Prometheus (AMP) configuration
+# - Grafana Cloud Loki configuration
+# - AWS X-Ray / Tempo configuration
+# - CloudWatch datasource
+#
+# To use in production:
+# 1. Edit datasources.production.yml with your URLs and credentials
+# 2. Copy to datasources.yml on your production server
+# 3. Restart Grafana

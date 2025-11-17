@@ -1,4 +1,4 @@
-version: '3.8'
+ 
 
 services:
   # NOTE: Production-friendly compose intended for a single EC2 host.
@@ -26,7 +26,12 @@ services:
     volumes:
       - ./loki:/etc/loki
       - loki-data:/loki
-    command: -config.file=/etc/loki/loki-config.yml
+      - ${HOME}/.aws:/root/.aws:ro
+    command: -config.file=/etc/loki/loki-config.yml -config.expand-env=true
+    environment:
+      - AWS_REGION=${AWS_REGION}
+      - LOKI_BUCKET=${LOKI_BUCKET}
+      - AWS_PROFILE=${AWS_PROFILE}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3100/ready"]
@@ -40,7 +45,13 @@ services:
       - ./promtail:/etc/promtail
       - /var/log:/var/log
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
-    command: -config.file=/etc/promtail/promtail-config.yml
+      - ${HOME}/.aws:/root/.aws:ro
+    command: -config.file=/etc/promtail/promtail-config.yml -config.expand-env=true
+    environment:
+      - AWS_REGION=${AWS_REGION}
+      - CLOUDWATCH_LOG_GROUP=${CLOUDWATCH_LOG_GROUP}
+      - CLOUDWATCH_STREAM_PREFIX=${CLOUDWATCH_STREAM_PREFIX}
+      - AWS_PROFILE=${AWS_PROFILE}
     depends_on:
       - loki
     restart: unless-stopped
@@ -76,13 +87,10 @@ services:
     image: prom/alertmanager:latest
     volumes:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-    ports:
-      - "9093:9093"
     restart: unless-stopped
 
 volumes:
   prometheus-data:
   loki-data:
   grafana-data:
-
 

@@ -1,21 +1,56 @@
 stages:
   - build
+  - test
   - deploy
 
 variables:
   DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: ""
 
-build-images:
+# Build Docker images
+build_images:
   stage: build
   image: docker:24
   services:
     - docker:24-dind
   script:
-    - echo "Build step placeholder (add app images if needed)"
-  rules:
-    - if: '$CI_COMMIT_BRANCH'
+    - echo "Building Docker images..."
+    - docker compose build
+  only:
+    - main
+    - merge_requests
 
-deploy-ec2:
+# Run tests using the dedicated test compose file
+test:
+  stage: test
+  image: docker:24
+  services:
+    - docker:24-dind
+  script:
+    - echo "Running tests..."
+    - mkdir -p reports
+    - >
+      docker compose -f docker-compose.test.yml run --rm \
+      -v $PWD/reports:/app/reports \
+      sample-app-tests pytest -q sample-app tests \
+      --junitxml=/app/reports/junit.xml \
+      --cov=sample-app --cov-report=xml:/app/reports/coverage.xml
+    - docker compose -f docker-compose.test.yml down -v
+  only:
+    - main
+    - merge_requests
+  artifacts:
+    reports:
+      junit: reports/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: reports/coverage.xml
+    paths:
+      - reports/junit.xml
+      - reports/coverage.xml
+
+# Deploy to a single EC2 host (rsync + docker compose)
+deploy_to_ec2:
   stage: deploy
   image: alpine:3.19
   before_script:
@@ -32,48 +67,13 @@ deploy-ec2:
       rsync -az -e "ssh $SSH_OPTS" ./ ${EC2_USER}@${EC2_HOST}:${REPO_DIR:-/opt/observability}/
       # Start/Update stack using production compose
       ssh $SSH_OPTS ${EC2_USER}@${EC2_HOST} "cd ${REPO_DIR:-/opt/observability} && (docker compose -f docker-compose.prod.yml pull || true) && docker compose -f docker-compose.prod.yml up -d"
-  rules:
-    - if: '$CI_COMMIT_BRANCH'
-
-stages:
-  - build
-  - test
-  - deploy
-
-variables:
-  DOCKER_DRIVER: overlay2
-  DOCKER_TLS_CERTDIR: ""
-
-# Build Docker images
-build_images:
-  stage: build
-  image: docker:20.10.16
-  services:
-    - docker:20.10.16-dind
-  script:
-    - echo "Building Docker images..."
-    - docker-compose build
   only:
     - main
-    - merge_requests
 
-# Run tests
-test:
-  stage: test
-  image: docker:20.10.16
-  services:
-    - docker:20.10.16-dind
-  script:
-    - echo "Running tests..."
-    - docker-compose -f docker-compose.yml -f docker-compose.test.yml up --abort-on-container-exit
-  only:
-    - main
-    - merge_requests
-
-# Deploy to AWS ECS
+# Deploy infrastructure to AWS ECS using Terraform
 deploy_to_ecs:
   stage: deploy
-  image: 
+  image:
     name: hashicorp/terraform:latest
     entrypoint: [""]
   before_script:

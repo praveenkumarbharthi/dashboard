@@ -1,0 +1,212 @@
+# Production Promtail Configuration for AWS ECS
+# This configuration pulls logs from CloudWatch and forwards them to Loki
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+  log_level: info
+
+# Position tracking file
+positions:
+  filename: /tmp/positions.yaml
+
+# Loki client configuration
+clients:
+  # OPTION 1: If Loki is in the same docker-compose stack
+  - url: http://loki:3100/loki/api/v1/push
+  
+  # OPTION 2: If Loki is deployed separately in AWS
+  # - url: http://loki.internal.example.com:3100/loki/api/v1/push  # TODO: Update with your Loki URL
+  
+  # OPTION 3: If using Grafana Cloud Loki
+  # - url: https://logs-prod-us-central1.grafana.net/loki/api/v1/push
+  #   basic_auth:
+  #     username: YOUR_INSTANCE_ID
+  #     password: YOUR_API_KEY
+
+# ==============================================================================
+# SCRAPE CONFIGURATIONS
+# ==============================================================================
+
+scrape_configs:
+  # ----------------------------------------------------------------------------
+  # Local System Logs (for the EC2 instance running Promtail)
+  # ----------------------------------------------------------------------------
+  - job_name: system
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: varlogs
+          host: observability-host
+          __path__: /var/log/*.log
+
+  # ----------------------------------------------------------------------------
+  # Docker Container Logs (for containers running on the same host)
+  # ----------------------------------------------------------------------------
+  - job_name: docker-containers
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: containerlogs
+          host: observability-host
+          __path__: /var/lib/docker/containers/*/*log
+    
+    # Extract container metadata from log file path
+    pipeline_stages:
+      - json:
+          expressions:
+            stream: stream
+            attrs: attrs
+            tag: attrs.tag
+      
+      - regex:
+          expression: '^.*/(?P<container_id>[a-z0-9]{64})/.*\.log$'
+      
+      - labels:
+          container_id:
+
+  # ----------------------------------------------------------------------------
+  # AWS CloudWatch Logs (for ECS Fargate tasks)
+  # Requires Promtail >= 2.9.0 with CloudWatch support
+  # ----------------------------------------------------------------------------
+  - job_name: cloudwatch-ecs
+    cloudwatch:
+      # AWS region where CloudWatch logs are stored
+      region: ${AWS_REGION}
+      
+      # IAM role authentication (recommended - uses EC2/ECS task role)
+      # No need to specify access keys if running on EC2 with proper IAM role
+      
+      # Log groups to scrape (ECS services log to these)
+      log_groups:
+        - name: ${CLOUDWATCH_LOG_GROUP}
+          streams:
+            - prefix: ${CLOUDWATCH_STREAM_PREFIX}
+        
+        # Add more log groups as needed
+        # - name: /ecs/production-ecs-cluster
+        #   streams:
+        #     - prefix: payment-service-
+        # - name: /ecs/production-ecs-cluster
+        #   streams:
+        #     - prefix: auth-service-
+      
+      # Polling interval
+      poll_interval: 30s
+      
+      # Labels to add to all logs from CloudWatch
+      labels:
+        job: ecs-cloudwatch
+        environment: production
+    
+    # Pipeline to extract metadata from CloudWatch logs
+    pipeline_stages:
+      # Parse JSON logs (if your app outputs JSON)
+      - json:
+          expressions:
+            level: level
+            message: message
+            service: service
+      
+      # Extract log level
+      - labels:
+          level:
+      
+      # Parse timestamp
+      - timestamp:
+          source: time
+          format: RFC3339Nano
+
+  # ----------------------------------------------------------------------------
+  # AWS CloudWatch Logs - Alternative Configuration with Multiple Log Groups
+  # ----------------------------------------------------------------------------
+  # If you have many ECS services, you can use multiple scrape configs
+  
+  # - job_name: cloudwatch-app-services
+  #   cloudwatch:
+  #     region: us-east-1
+  #     log_groups:
+  #       - name: /ecs/production-ecs-cluster
+  #         streams:
+  #           - prefix: app-
+  #     labels:
+  #       job: ecs-applications
+  #       team: application
+  
+  # - job_name: cloudwatch-infrastructure
+  #   cloudwatch:
+  #     region: us-east-1
+  #     log_groups:
+  #       - name: /aws/lambda/my-function
+  #       - name: /aws/rds/instance/my-db/error
+  #     labels:
+  #       job: aws-infrastructure
+  #       team: infrastructure
+
+  # ----------------------------------------------------------------------------
+  # Alternative: S3 Logs (if exporting CloudWatch logs to S3)
+  # ----------------------------------------------------------------------------
+  # - job_name: s3-exported-logs
+  #   s3:
+  #     region: us-east-1
+  #     buckets:
+  #       - name: my-cloudwatch-logs-bucket
+  #         prefix: logs/
+  #     labels:
+  #       job: s3-logs
+
+# ==============================================================================
+# PIPELINE STAGES (apply to all scrape configs)
+# ==============================================================================
+
+# Example global pipeline stages
+# These can be overridden per scrape_config
+pipeline_stages:
+  # Drop empty lines
+  - match:
+      selector: '{job="containerlogs"}'
+      stages:
+        - regex:
+            expression: '^$'
+        - drop:
+            expression: '.*'
+
+# ==============================================================================
+# NOTES FOR ECS DEPLOYMENT
+# ==============================================================================
+# 
+# 1. For ECS on EC2:
+#    - Run Promtail as a daemon service on EC2 instances
+#    - Mount /var/log and /var/lib/docker/containers
+#    - Or use CloudWatch config to pull from CloudWatch
+# 
+# 2. For ECS on Fargate:
+#    - MUST use CloudWatch configuration (no access to host filesystem)
+#    - Configure your ECS task definitions to use awslogs driver
+#    - Ensure Promtail has IAM permissions to read CloudWatch logs
+# 
+# 3. IAM Permissions Required:
+#    {
+#      "Version": "2012-10-17",
+#      "Statement": [
+#        {
+#          "Effect": "Allow",
+#          "Action": [
+#            "logs:DescribeLogGroups",
+#            "logs:DescribeLogStreams",
+#            "logs:GetLogEvents",
+#            "logs:FilterLogEvents"
+#          ],
+#          "Resource": "arn:aws:logs:*:*:*"
+#        }
+#      ]
+#    }
+# 
+# 4. Testing:
+#    - Run: promtail --config.file=promtail-config.yml --dry-run
+#    - Check logs: docker logs promtail
+#    - Verify in Grafana: {job="ecs-cloudwatch"}
+# 
+# ==============================================================================

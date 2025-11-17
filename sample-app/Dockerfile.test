@@ -1,0 +1,12 @@
+FROM python:3.9-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+# Install app requirements plus pytest and coverage plugin
+RUN pip install --no-cache-dir -r requirements.txt pytest pytest-cov
+
+COPY . .
+
+# Default command runs the test suite
+CMD ["pytest", "-q"]

@@ -1,0 +1,17 @@
+
+services:
+  # Build and run pytest inside a dedicated test image
+  sample-app-tests:
+    build:
+      context: ./sample-app
+      dockerfile: Dockerfile.test
+    # No ports needed; tests run internally
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Mount repo-level tests and run both sets
+    volumes:
+      - ./tests:/app/tests:ro
+    command: ["pytest", "-q", "sample-app", "tests"]
+    # If your tests need networked services, you can add depends_on entries
+    # depends_on:
+    #   - sample-app

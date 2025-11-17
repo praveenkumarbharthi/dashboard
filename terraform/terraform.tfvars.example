@@ -1,0 +1,130 @@
+# Terraform Variables for AWS ECS Observability Platform
+# This file contains all the variables you need to set for your AWS deployment
+
+# ==============================================================================
+# AWS Configuration
+# ==============================================================================
+
+# AWS region where all resources will be deployed
+aws_region = "us-east-1"  # TODO: Change to your preferred region (e.g., ap-south-1, eu-west-1)
+
+# ==============================================================================
+# ECS Cluster Configuration
+# ==============================================================================
+
+# Name of the ECS cluster
+cluster_name = "production-ecs-cluster"  # TODO: Change to your preferred cluster name
+
+# ==============================================================================
+# Network Configuration
+# ==============================================================================
+
+# REQUIRED: Your VPC ID where ECS tasks will run
+# Find your VPC: aws ec2 describe-vpcs
+vpc_id = "vpc-xxxxxxxxxxxxxxxxx"  # TODO: Replace with your VPC ID
+
+# REQUIRED: List of subnet IDs for ECS tasks (use private subnets for production)
+# Find subnets: aws ec2 describe-subnets --filters "Name=vpc-id,Values=YOUR_VPC_ID"
+subnet_ids = [
+  "subnet-xxxxxxxxxxxxxxxxx",  # TODO: Replace with your subnet ID (AZ 1)
+  "subnet-yyyyyyyyyyyyyyyyy"   # TODO: Replace with your subnet ID (AZ 2)
+]
+
+# ==============================================================================
+# Observability Host Configuration (EC2 for Grafana/Prometheus/Loki)
+# ==============================================================================
+
+# Subnet for the EC2 instance that will run the monitoring stack
+# Use a PUBLIC subnet for easy access, or PRIVATE + VPN for better security
+host_subnet_id = "subnet-xxxxxxxxxxxxxxxxx"  # TODO: Replace with your public subnet ID
+
+# EC2 instance type for the observability host
+# Recommendations:
+# - t3a.small  (~$15/month)  - Good for development/testing
+# - t3a.medium (~$30/month)  - Good for small production (< 10 services)
+# - t3a.large  (~$60/month)  - Good for medium production (10-50 services)
+# - c6g.medium (~$35/month)  - ARM Graviton, better performance for the price
+host_instance_type = "t3a.medium"  # TODO: Adjust based on your needs
+
+# REQUIRED: SSH key pair name for accessing the EC2 instance
+# Create a key pair: aws ec2 create-key-pair --key-name my-key-pair --query 'KeyMaterial' --output text > my-key-pair.pem
+# Or list existing: aws ec2 describe-key-pairs
+ssh_key_name = "my-ec2-key"  # TODO: Replace with your EC2 key pair name
+
+# ==============================================================================
+# Security Configuration
+# ==============================================================================
+
+# CIDR blocks allowed to access Grafana (HTTP port 80)
+# Get your IP: curl ifconfig.me
+# Format: ["1.2.3.4/32"] for single IP, or ["10.0.0.0/8"] for network
+allowed_cidrs = [
+  "0.0.0.0/0"  # TODO: CHANGE THIS! Use your office/home IP (e.g., "203.0.113.0/32")
+]
+
+# CIDR blocks allowed to SSH into the observability host
+# Recommended: Use AWS Systems Manager Session Manager instead of SSH
+allowed_ssh_cidrs = [
+  "0.0.0.0/0"  # TODO: CHANGE THIS! Use your office/home IP (e.g., "203.0.113.0/32")
+]
+
+# ==============================================================================
+# Optional: Loki S3 Configuration
+# ==============================================================================
+
+# Uncomment after creating an S3 bucket for Loki log storage
+# Create bucket: aws s3 mb s3://your-company-loki-logs --region us-east-1
+# loki_s3_bucket = "your-company-loki-logs"  # TODO: Replace with your S3 bucket name
+
+# ==============================================================================
+# Optional: Tags
+# ==============================================================================
+
+# Uncomment to add tags to all AWS resources
+# common_tags = {
+#   Environment = "production"
+#   Project     = "observability"
+#   ManagedBy   = "terraform"
+#   Owner       = "platform-team"
+#   CostCenter  = "engineering"
+# }
+
+# ==============================================================================
+# INSTRUCTIONS
+# ==============================================================================
+# 
+# 1. Fill in all TODO items above with your actual AWS values
+# 2. Validate your configuration:
+#    cd terraform/
+#    terraform init
+#    terraform validate
+# 
+# 3. Review the plan before applying:
+#    terraform plan
+# 
+# 4. Apply the configuration:
+#    terraform apply
+# 
+# 5. Get the outputs (EC2 IP, etc.):
+#    terraform output
+# 
+# ==============================================================================
+# COST ESTIMATION
+# ==============================================================================
+# 
+# Based on the default configuration (t3a.medium, 30GB EBS, us-east-1):
+# - EC2 instance (t3a.medium):     ~$30/month
+# - EBS storage (30GB):            ~$3/month
+# - Data transfer (5GB):           ~$0.50/month
+# - S3 storage (100GB Loki logs):  ~$2/month
+# - CloudWatch Logs (5GB):         ~$2.50/month
+# 
+# TOTAL: ~$38/month
+# 
+# To reduce costs:
+# - Use t3a.small instead:         Saves ~$15/month
+# - Use spot instances:            Saves ~50% on EC2 costs
+# - Reduce log retention:          Saves on S3/CloudWatch costs
+# - Use Graviton (t4g/c6g):        Saves ~10-20%
+# 
+# ==============================================================================

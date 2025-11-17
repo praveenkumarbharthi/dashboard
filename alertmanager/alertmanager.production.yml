@@ -1,0 +1,212 @@
+# Production Alertmanager Configuration
+# This file configures where and how alerts are sent
+
+global:
+  # Slack API URL (if using Slack)
+  # slack_api_url: 'https://hooks.slack.com/services/YOUR/SLACK/WEBHOOK'
+  
+  # SMTP settings (if using email)
+  # smtp_smarthost: 'smtp.gmail.com:587'
+  # smtp_from: 'alertmanager@yourcompany.com'
+  # smtp_auth_username: 'your-email@gmail.com'
+  # smtp_auth_password: 'your-app-password'
+  # smtp_require_tls: true
+
+# Templates for customizing alert messages
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Route configuration - defines how alerts are grouped and routed
+route:
+  receiver: 'default-receiver'
+  group_by: ['alertname', 'cluster', 'service']
+  group_wait: 30s              # Wait for more alerts before sending
+  group_interval: 5m           # How often to send updates for a group
+  repeat_interval: 4h          # How often to resend the same alert
+  
+  # Sub-routes for specific alert types
+  routes:
+    # Critical alerts - page immediately
+    - match:
+        severity: critical
+      receiver: 'pagerduty-critical'
+      group_wait: 10s
+      repeat_interval: 1h
+    
+    # Warning alerts - send to Slack
+    - match:
+        severity: warning
+      receiver: 'slack-warnings'
+      group_wait: 5m
+      repeat_interval: 12h
+    
+    # Infrastructure alerts
+    - match:
+        team: infrastructure
+      receiver: 'slack-infrastructure'
+    
+    # Application alerts
+    - match:
+        team: application
+      receiver: 'slack-application'
+
+# Inhibition rules - suppress certain alerts when others are firing
+inhibit_rules:
+  # If a critical alert is firing, suppress warnings for the same service
+  - source_match:
+      severity: 'critical'
+    target_match:
+      severity: 'warning'
+    equal: ['alertname', 'service', 'instance']
+  
+  # If a service is down, suppress all other alerts for that service
+  - source_match:
+      alertname: 'ServiceDown'
+    target_match_re:
+      severity: '.*'
+    equal: ['service']
+
+# Receivers - define where alerts are sent
+receivers:
+  # Default receiver - logs only (for development/testing)
+  - name: 'default-receiver'
+    # webhook_configs:
+    #   - url: 'http://localhost:5001/webhook'  # For testing
+  
+  # ============================================
+  # SLACK RECEIVERS
+  # ============================================
+  # To set up Slack:
+  # 1. Create a Slack webhook: https://api.slack.com/messaging/webhooks
+  # 2. Uncomment and update the webhook URL below
+  
+  - name: 'slack-warnings'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#alerts-warnings'
+        title: '⚠️ Warning Alert'
+        text: |
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Severity:* {{ .Labels.severity }}
+          *Service:* {{ .Labels.service }}
+          {{ end }}
+        send_resolved: true
+  
+  - name: 'slack-infrastructure'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#infrastructure-alerts'
+        title: '🔧 Infrastructure Alert'
+        text: |
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Instance:* {{ .Labels.instance }}
+          {{ end }}
+        send_resolved: true
+  
+  - name: 'slack-application'
+    slack_configs:
+      - api_url: '${SLACK_WEBHOOK_URL}'
+        channel: '#app-alerts'
+        title: '📱 Application Alert'
+        text: |
+          {{ range .Alerts }}
+          *Alert:* {{ .Annotations.summary }}
+          *Description:* {{ .Annotations.description }}
+          *Service:* {{ .Labels.service }}
+          {{ end }}
+        send_resolved: true
+  
+  # ============================================
+  # EMAIL RECEIVERS
+  # ============================================
+  # To set up email:
+  # 1. Configure global SMTP settings above
+  # 2. Uncomment and update the receiver below
+  
+  - name: 'email-oncall'
+    email_configs:
+      - to: 'oncall@yourcompany.com'  # TODO: Replace with your email
+        from: 'alertmanager@yourcompany.com'
+        headers:
+          Subject: '[ALERT] {{ .GroupLabels.alertname }}'
+        html: |
+          <h2>Alert: {{ .GroupLabels.alertname }}</h2>
+          {{ range .Alerts }}
+          <p><strong>Summary:</strong> {{ .Annotations.summary }}</p>
+          <p><strong>Description:</strong> {{ .Annotations.description }}</p>
+          <p><strong>Severity:</strong> {{ .Labels.severity }}</p>
+          <p><strong>Instance:</strong> {{ .Labels.instance }}</p>
+          <hr>
+          {{ end }}
+        send_resolved: true
+  
+  # ============================================
+  # PAGERDUTY RECEIVER
+  # ============================================
+  # To set up PagerDuty:
+  # 1. Get your PagerDuty Integration Key
+  # 2. Uncomment and update the receiver below
+  
+  - name: 'pagerduty-critical'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_INTEGRATION_KEY}'
+        description: '{{ .GroupLabels.alertname }}: {{ .CommonAnnotations.summary }}'
+        severity: '{{ .CommonLabels.severity }}'
+        details:
+          firing: '{{ .Alerts.Firing | len }}'
+          resolved: '{{ .Alerts.Resolved | len }}'
+        send_resolved: true
+  
+  # ============================================
+  # WEBHOOK RECEIVER (for custom integrations)
+  # ============================================
+  # For Rundeck, custom dashboards, or other services
+  
+  - name: 'webhook-rundeck'
+    webhook_configs:
+      - url: 'http://rundeck:4440/api/webhook/YOUR_WEBHOOK_TOKEN'  # TODO: Configure Rundeck webhook
+        send_resolved: true
+        max_alerts: 0
+  
+  # ============================================
+  # OPSGENIE RECEIVER
+  # ============================================
+  # To set up OpsGenie:
+  # 1. Get your OpsGenie API key
+  # 2. Uncomment and update the receiver below
+  
+  # - name: 'opsgenie'
+  #   opsgenie_configs:
+  #     - api_key: 'YOUR_OPSGENIE_API_KEY'  # TODO: Replace with your OpsGenie API key
+  #       description: '{{ .CommonAnnotations.summary }}'
+  #       priority: 'P{{ if eq .CommonLabels.severity "critical" }}1{{ else if eq .CommonLabels.severity "warning" }}3{{ else }}5{{ end }}'
+  #       send_resolved: true
+
+# ============================================
+# SETUP INSTRUCTIONS
+# ============================================
+# 
+# 1. SLACK:
+#    - Go to https://api.slack.com/messaging/webhooks
+#    - Create a webhook for your workspace
+#    - Replace 'YOUR_SLACK_WEBHOOK_URL' with the actual webhook URL
+#    - Update channel names as needed
+#
+# 2. EMAIL:
+#    - Uncomment global SMTP settings at the top
+#    - For Gmail: Use App Password (https://support.google.com/accounts/answer/185833)
+#    - Update 'to' and 'from' addresses
+#
+# 3. PAGERDUTY:
+#    - Go to your PagerDuty service
+#    - Add a new integration (Prometheus or Events API V2)
+#    - Copy the Integration Key
+#    - Replace 'YOUR_PAGERDUTY_INTEGRATION_KEY'
+#
+# 4. TESTING:
+#    - Use amtool to test: amtool config routes test --config.file=alertmanager.yml
+#    - Send a test alert to verify routing and receivers

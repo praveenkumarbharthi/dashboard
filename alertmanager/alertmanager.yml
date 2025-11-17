@@ -1,16 +1,27 @@
 route:
-  receiver: null-receiver
+  receiver: dev-null-receiver
   group_by: ['alertname']
   group_wait: 30s
   group_interval: 5m
   repeat_interval: 3h
 
 receivers:
-  - name: null-receiver
-    # TODO: Add real receivers, e.g., Slack, email, PagerDuty.
-    # Example for Slack (requires webhook URL):
-    # slack_configs:
-    #   - send_resolved: true
-    #     api_url: $SLACK_WEBHOOK_URL
-    #     channel: '#alerts'
+  # Development/Local receiver - just logs alerts
+  - name: dev-null-receiver
+    # No actual notification - for local testing only
+
+# NOTE: This is a DEVELOPMENT configuration with no real notifications
+# For production AWS deployment, use alertmanager.production.yml which includes:
+# - Slack webhook configurations
+# - Email notifications (SMTP)
+# - PagerDuty integration
+# - OpsGenie integration
+# - Webhook for Rundeck
+# - Proper routing and inhibition rules
+#
+# To use in production:
+# 1. Edit alertmanager.production.yml with your webhook URLs and credentials
+# 2. Copy to alertmanager.yml on your production server
+# 3. Test with: amtool config routes test --config.file=alertmanager.yml
+# 4. Restart Alertmanager
 

@@ -11,9 +11,9 @@ resource "aws_ecs_cluster" "monitoring_cluster" {
     value = "enabled"
   }
 
-  tags = {
+  tags = merge(var.common_tags, {
     Name = var.cluster_name
-  }
+  })
 }
 
 # ---------------------------------------------
@@ -48,6 +48,9 @@ resource "aws_security_group" "observability_host_sg" {
     to_port     = 0
     cidr_blocks = ["0.0.0.0/0"]
   }
+  tags = merge(var.common_tags, {
+    Name = "${var.cluster_name}-observability-host"
+  })
 }
 
 data "aws_ami" "amazon_linux_2" {
@@ -94,9 +97,9 @@ resource "aws_instance" "observability_host" {
               /opt/observability/first-boot.sh || true
               EOF
 
-  tags = {
+  tags = merge(var.common_tags, {
     Name = "${var.cluster_name}-observability-host"
-  }
+  })
 }
 
 # TODO: If you already have an ECS cluster, reference it via data source instead of creating a new one.
@@ -132,6 +135,9 @@ resource "aws_iam_role_policy_attachment" "ecs_task_execution_role_policy" {
 resource "aws_cloudwatch_log_group" "ecs_logs" {
   name              = "/ecs/${var.cluster_name}"
   retention_in_days = 30
+  tags              = merge(var.common_tags, {
+    Name = "${var.cluster_name}-ecs-logs"
+  })
 }
 
 # TODO: If using existing VPC/security groups, pass their IDs via variables; do not recreate.
@@ -155,6 +161,9 @@ resource "aws_security_group" "ecs_tasks" {
     to_port     = 0
     cidr_blocks = ["0.0.0.0/0"]
   }
+  tags = merge(var.common_tags, {
+    Name = "${var.cluster_name}-ecs-tasks"
+  })
 }
 
 # ECS Task Definition for a sample service

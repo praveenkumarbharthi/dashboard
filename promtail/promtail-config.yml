@@ -7,8 +7,9 @@ positions:
 
 clients:
   - url: http://loki:3100/loki/api/v1/push
-    # TODO (ECS): If Loki is running outside Docker or in AWS (e.g., behind ALB), update the URL to your reachable Loki endpoint
 
+# Local development configuration
+# Scrapes logs from the local Docker host
 scrape_configs:
   - job_name: system
     static_configs:
@@ -26,14 +27,6 @@ scrape_configs:
           job: containerlogs
           __path__: /var/lib/docker/containers/*/*log
 
-    # NOTE (ECS guidance):
-    # - For ECS on EC2: run Promtail on the EC2 instances and point __path__ to container log paths (e.g., /var/lib/docker/containers/*/*log) similar to below.
-    # - For ECS on Fargate: logs typically go to CloudWatch Logs. You cannot read container files directly.
-    #   Options:
-    #   a) Use Promtail's CloudWatch target (requires promtail >= 2.9) to pull from CloudWatch and push to Loki.
-    #   b) Use Fluent Bit/FireLens in-task to send logs directly to Loki or to CloudWatch + Loki.
-    #   Update this config accordingly for your chosen approach.
-
     # Extract container metadata
     pipeline_stages:
       - json:
@@ -46,3 +39,17 @@ scrape_configs:
       - labels:
           container_name:
           container_id:
+
+# NOTE: This is for LOCAL DEVELOPMENT only (Docker containers on the same host)
+# For production AWS deployment with ECS, use promtail-config.production.yml which includes:
+# - CloudWatch log scraping for ECS Fargate tasks
+# - Proper IAM authentication
+# - Multiple log group support
+# - JSON log parsing
+# - Metadata extraction
+#
+# To use in production:
+# 1. Edit promtail-config.production.yml with your CloudWatch log groups and region
+# 2. Copy to promtail-config.yml on your production server
+# 3. Ensure IAM role has CloudWatch read permissions
+# 4. Restart Promtail

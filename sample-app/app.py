@@ -1,9 +1,9 @@
 import time
-import random
 import os
 import logging
 import json
 from http.server import HTTPServer, BaseHTTPRequestHandler
+# import requests  # Uncomment if you need to make external API calls
 
 # Import OpenTelemetry
 from opentelemetry import trace
@@ -62,29 +62,36 @@ class TracedHTTPRequestHandler(BaseHTTPRequestHandler):
                 span.set_attribute("http.path", self.path)
                 span.add_event("processing_request")
                 
-                # Simulate processing
+                # Real application logic goes here
                 logger.info("Processing /api/data request")
-                time.sleep(random.uniform(0.1, 0.5))
                 
-                # Simulate database call with child span
-                with tracer.start_as_current_span("database_call") as db_span:
-                    db_span.set_attribute("db.type", "sql")
-                    logger.info("Making database call")
-                    time.sleep(random.uniform(0.2, 0.7))
-                    db_span.add_event("db_query_complete")
+                # Example: Real database call (replace with your actual DB logic)
+                # with tracer.start_as_current_span("database_call") as db_span:
+                #     db_span.set_attribute("db.type", "postgresql")
+                #     db_span.set_attribute("db.statement", "SELECT * FROM data")
+                #     logger.info("Querying database")
+                #     result = your_db.query("SELECT * FROM data")
+                #     db_span.add_event("db_query_complete")
                 
-                # Sometimes simulate external API call with another child span
-                if random.random() > 0.5:
-                    with tracer.start_as_current_span("external_api_call") as api_span:
-                        api_span.set_attribute("api.name", "external-service")
-                        logger.info("Making external API call")
-                        time.sleep(random.uniform(0.1, 0.3))
-                        api_span.add_event("api_call_complete")
+                # Example: Real external API call (replace with your actual API logic)
+                # with tracer.start_as_current_span("external_api_call") as api_span:
+                #     api_span.set_attribute("api.name", "payment-gateway")
+                #     api_span.set_attribute("http.url", "https://api.example.com/v1/data")
+                #     logger.info("Calling external API")
+                #     response = requests.get("https://api.example.com/v1/data")
+                #     api_span.add_event("api_call_complete")
+                
+                # Return actual data from your application
+                response_data = {
+                    "status": "success",
+                    "data": [],  # Replace with actual data
+                    "timestamp": time.time()
+                }
                 
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.end_headers()
-                self.wfile.write(b'{"data": "Sample data retrieved"}')
+                self.wfile.write(json.dumps(response_data).encode())
                 
         else:
             with tracer.start_as_current_span("not_found") as span:
