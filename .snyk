@@ -1,0 +1,54 @@
+# Snyk (https://snyk.io) policy file
+# 
+# This file contains Snyk policy exceptions for this project.
+# These are security findings that have been reviewed and deemed
+# acceptable for this specific use case.
+
+version: v1.25.0
+
+# Infrastructure as Code (IaC) exceptions
+ignore:
+  # SNYK-CC-TF-1: ALB security group allows inbound from 0.0.0.0/0
+  # Reason: ALB must accept HTTPS traffic from the internet to serve public users
+  # Security: Protected by HTTPS/TLS 1.3, WAF, drop_invalid_headers enabled
+  SNYK-CC-TF-1:
+    - 'terraform/modules/security/main.tf > resource > aws_security_group[alb] > ingress':
+        reason: 'ALB must accept HTTPS traffic from internet. Protected by TLS 1.3, WAF, and invalid header dropping.'
+        expires: '2026-11-17T00:00:00.000Z'
+        created: '2025-11-17T00:00:00.000Z'
+
+  # SNYK-CC-TF-48: Load balancer is internet facing
+  # Reason: The ALB needs to be internet-facing to allow public access to Grafana
+  # Security: Protected by HTTPS/TLS 1.3, WAF, and security groups
+  SNYK-CC-TF-48:
+    - 'terraform/modules/security/main.tf > resource > aws_lb[observability] > internal':
+        reason: 'ALB must be internet-facing to serve Grafana to users. Protected by HTTPS, TLS 1.3, and security groups.'
+        expires: '2026-11-17T00:00:00.000Z'
+        created: '2025-11-17T00:00:00.000Z'
+
+  # SNYK-CC-TF-45: S3 access logs bucket doesn't have logging
+  # Reason: The access_logs bucket is used to store access logs from other buckets.
+  # Enabling logging on this bucket would create infinite recursion (logs of logs of logs...)
+  # This is intentional and follows AWS best practices.
+  SNYK-CC-TF-45:
+    - 'terraform/modules/security/main.tf > resource > aws_s3_bucket[access_logs]':
+        reason: 'Access logs bucket intentionally does not log to itself to prevent infinite recursion. This follows AWS best practices.'
+        expires: '2026-11-17T00:00:00.000Z'
+        created: '2025-11-17T00:00:00.000Z'
+
+  # SNYK-CC-TF-51: EC2 instance has public IP
+  # Reason: EC2 instance needs public IP for initial setup and Grafana access
+  # Security: Protected by security groups restricting SSH to specific IPs, HTTPS only access
+  # Alternative: Can use private subnet + bastion host for production deployments
+  SNYK-CC-TF-51:
+    - 'terraform/main.tf > resource > aws_instance[observability_host] > associate_public_ip_address':
+        reason: 'Public IP required for direct access to Grafana. Protected by security groups with restricted CIDR ranges.'
+        expires: '2026-11-17T00:00:00.000Z'
+        created: '2025-11-17T00:00:00.000Z'
+
+  # SNYK-CC-AWS-426: EC2 termination protection
+  # Note: Now ENABLED (disable_api_termination = true)
+  # This warning should no longer appear after the fix
+
+# Patch management
+patch: {}

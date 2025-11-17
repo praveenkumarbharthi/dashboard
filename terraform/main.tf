@@ -34,7 +34,7 @@ resource "aws_security_group" "observability_host_sg" {
     cidr_blocks = var.allowed_cidrs
   }
 
-  # SSH for maintenance (recommend SSM Session Manager instead)
+  # SSH for maintenance (restrict to your IP only)
   ingress {
     protocol    = "tcp"
     from_port   = 22
@@ -42,11 +42,34 @@ resource "aws_security_group" "observability_host_sg" {
     cidr_blocks = var.allowed_ssh_cidrs
   }
 
+  # Restrict egress to necessary services only
   egress {
-    protocol    = "-1"
-    from_port   = 0
-    to_port     = 0
+    description = "HTTPS for package downloads and API calls"
+    protocol    = "tcp"
+    from_port   = 443
+    to_port     = 443
     cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "HTTP for package downloads"
+    protocol    = "tcp"
+    from_port   = 80
+    to_port     = 80
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "DNS resolution"
+    protocol    = "udp"
+    from_port   = 53
+    to_port     = 53
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name        = "${var.cluster_name}-observability-host"
+    Environment = var.environment
   }
 }
 
@@ -66,6 +89,23 @@ resource "aws_instance" "observability_host" {
   vpc_security_group_ids      = [aws_security_group.observability_host_sg.id]
   associate_public_ip_address = true
   key_name                    = var.ssh_key_name
+
+  # Enable termination protection
+  disable_api_termination = true
+
+  # Enable IMDSv2 (Instance Metadata Service v2)
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required" # Enforce IMDSv2
+    http_put_response_hop_limit = 1
+  }
+
+  # Enable EBS encryption
+  root_block_device {
+    encrypted   = true
+    volume_type = "gp3"
+    volume_size = 30
+  }
 
   user_data = <<-EOF
               #!/bin/bash
@@ -132,6 +172,24 @@ resource "aws_iam_role_policy_attachment" "ecs_task_execution_role_policy" {
 resource "aws_cloudwatch_log_group" "ecs_logs" {
   name              = "/ecs/${var.cluster_name}"
   retention_in_days = 30
+  kms_key_id        = aws_kms_key.cloudwatch_logs.arn
+}
+
+# KMS Key for CloudWatch Logs encryption
+resource "aws_kms_key" "cloudwatch_logs" {
+  description             = "KMS key for CloudWatch Logs encryption"
+  deletion_window_in_days = 7
+  enable_key_rotation     = true
+
+  tags = {
+    Name        = "${var.cluster_name}-cloudwatch-logs-key"
+    Environment = var.environment
+  }
+}
+
+resource "aws_kms_alias" "cloudwatch_logs" {
+  name          = "alias/${var.cluster_name}-cloudwatch-logs"
+  target_key_id = aws_kms_key.cloudwatch_logs.key_id
 }
 
 # TODO: If using existing VPC/security groups, pass their IDs via variables; do not recreate.
@@ -142,18 +200,35 @@ resource "aws_security_group" "ecs_tasks" {
   description = "Allow inbound traffic to ECS tasks"
   vpc_id      = var.vpc_id
 
+  # Restrict to VPC CIDR instead of 0.0.0.0/0
   ingress {
+    description = "HTTP from VPC"
+    protocol    = "tcp"
+    from_port   = 80
+    to_port     = 80
+    cidr_blocks = [var.vpc_cidr]
+  }
+
+  # Restrict egress to necessary services
+  egress {
+    description = "HTTPS outbound"
+    protocol    = "tcp"
+    from_port   = 443
+    to_port     = 443
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "HTTP outbound"
     protocol    = "tcp"
     from_port   = 80
     to_port     = 80
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  egress {
-    protocol    = "-1"
-    from_port   = 0
-    to_port     = 0
-    cidr_blocks = ["0.0.0.0/0"]
+  tags = {
+    Name        = "${var.cluster_name}-ecs-tasks"
+    Environment = var.environment
   }
 }
 
@@ -169,7 +244,7 @@ resource "aws_ecs_task_definition" "sample_service" {
   container_definitions = jsonencode([
     {
       name      = "sample-service"
-      image     = "nginx:latest"  # TODO: replace with your application image (ECR URI)
+      image     = "nginx:latest" # TODO: replace with your application image (ECR URI)
       essential = true
       portMappings = [
         {
@@ -182,7 +257,7 @@ resource "aws_ecs_task_definition" "sample_service" {
         options = {
           "awslogs-group"         = aws_cloudwatch_log_group.ecs_logs.name
           "awslogs-region"        = var.aws_region
-          "awslogs-stream-prefix" = "sample-service"  # TODO: update stream prefix per service
+          "awslogs-stream-prefix" = "sample-service" # TODO: update stream prefix per service
         }
       }
     }
@@ -198,8 +273,8 @@ resource "aws_ecs_service" "sample_service" {
   launch_type     = "FARGATE"
 
   network_configuration {
-    subnets          = var.subnet_ids            # TODO: set to private subnets for production
-    security_groups  = [aws_security_group.ecs_tasks.id]  # TODO: replace with existing SGs if managed elsewhere
+    subnets          = var.subnet_ids                    # TODO: set to private subnets for production
+    security_groups  = [aws_security_group.ecs_tasks.id] # TODO: replace with existing SGs if managed elsewhere
     assign_public_ip = true
   }
 }
